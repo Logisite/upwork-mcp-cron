@@ -9,20 +9,25 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
 
 from . import dispatch, runner, schedule
 from .notify import log
+from .paths import DATA, ensure_data_dir
 
 REPO = "Logisite/upwork-mcp-cron"
 DEFAULT_REF = "main"
+CHECK_CACHE = DATA / "update-check.json"
+CHECK_INTERVAL = 24 * 3600
 
 _IGNORE = shutil.ignore_patterns(
     ".git", ".venv", "venv", "data", "__pycache__",
@@ -81,7 +86,43 @@ def version(root: Path) -> str:
     return m.group(1) if m else "unknown"
 
 
-def update(ref: str = DEFAULT_REF, check_only: bool = False) -> int:
+def cached_check(ref: str = DEFAULT_REF, local: str = "") -> dict | None:
+    """Recent check result, valid only for the same ref and local source."""
+    try:
+        data = json.loads(CHECK_CACHE.read_text(encoding="utf-8"))
+        if data.get("ref") != ref or local and data.get("local") != local:
+            return None
+        if time.time() - int(data.get("checked_at", 0)) > CHECK_INTERVAL:
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def available_line(ref: str = DEFAULT_REF) -> str | None:
+    """One-line notice for `status`, from the cached daily check."""
+    data = cached_check(ref)
+    if data and data.get("available"):
+        return f"update       available ({data.get('available_version', '?')}) — run `upcron update`"
+    return None
+
+
+def _print_check(data: dict) -> None:
+    if data.get("available"):
+        print("Update available: run `upcron update`.")
+    else:
+        print("Up to date.")
+
+
+def auto_check() -> None:
+    """Non-blocking-by-cache check used by `start`; silent when up to date."""
+    try:
+        update(check_only=True, quiet=True)
+    except Exception:
+        pass
+
+
+def update(ref: str = DEFAULT_REF, check_only: bool = False, quiet: bool = False) -> int:
     layout = install_layout()
     if layout:
         root, app, vpy = layout
@@ -94,19 +135,42 @@ def update(ref: str = DEFAULT_REF, check_only: bool = False) -> int:
         vpy = Path(sys.executable)
         target = root
 
-    print(f"Checking {REPO} ({ref}) ...")
+    local_fp = fingerprint(target)
+    if check_only:
+        cached = cached_check(ref, local_fp)
+        if cached is not None:
+            if not quiet:
+                _print_check(cached)
+            elif cached.get("available"):
+                print("Update available: run `upcron update`")
+            return 0
+    if not quiet:
+        print(f"Checking {REPO} ({ref}) ...")
     tmp = Path(tempfile.mkdtemp(prefix="upcron-update-"))
     backup: Path | None = None
     stopped = False
     try:
         src = download_source(ref, tmp)
-        print(f"installed : {version(target)}")
-        print(f"available : {version(src)}")
+        if not quiet:
+            print(f"installed : {version(target)}")
+            print(f"available : {version(src)}")
         if check_only:
-            if fingerprint(target) == fingerprint(src):
-                print("Up to date.")
-            else:
-                print("Update available: run `upcron update`.")
+            result = {
+                "ref": ref,
+                "checked_at": int(time.time()),
+                "local": local_fp,
+                "available": local_fp != fingerprint(src),
+                "available_version": version(src),
+            }
+            try:
+                ensure_data_dir()
+                CHECK_CACHE.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            except OSError:
+                pass
+            if not quiet:
+                _print_check(result)
+            elif result["available"]:
+                print("Update available: run `upcron update`")
             return 0
 
         active = bool(runner.running_pid() or schedule.installed())
@@ -149,11 +213,14 @@ def update(ref: str = DEFAULT_REF, check_only: bool = False) -> int:
         log(f"updated to {version(target)} ({ref})")
         return 0
     except urllib.error.URLError as e:
-        print(f"update failed: could not download source: {e}", file=sys.stderr)
+        if not quiet:
+            print(f"update failed: could not download source: {e}", file=sys.stderr)
     except subprocess.CalledProcessError as e:
-        print(f"update failed: {e.cmd} exited {e.returncode}", file=sys.stderr)
+        if not quiet:
+            print(f"update failed: {e.cmd} exited {e.returncode}", file=sys.stderr)
     except Exception as e:
-        print(f"update failed: {type(e).__name__}: {e}", file=sys.stderr)
+        if not quiet:
+            print(f"update failed: {type(e).__name__}: {e}", file=sys.stderr)
     finally:
         if backup is not None and backup.exists():
             current = root / "app"

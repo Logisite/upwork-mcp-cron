@@ -43,7 +43,10 @@ def cmd_auth(_a):
 
 
 def cmd_start(a):
-    return runner.start(termux=dispatch.termux_mode())
+    rc = runner.start(termux=dispatch.termux_mode())
+    if rc == 0:
+        updater.auto_check()
+    return rc
 
 
 def cmd_stop(_a):
@@ -133,6 +136,9 @@ def cmd_status(_a):
         except ValueError:
             print("bucket          : ?")
     print(f"jobs stored     : {stored} (retention {watcher.RETENTION_DAYS}d)")
+    notice = updater.available_line()
+    if notice:
+        print(notice)
     print(f"token           : {'stored' if TOKEN_PATH.exists() else 'missing'}")
     print(f"data dir        : {DATA}")
     print(f"log             : {LOG}")

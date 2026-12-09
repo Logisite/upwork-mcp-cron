@@ -64,6 +64,11 @@ upcron update --ref main   # explicit branch/tag/commit (default: main)
 watcher for the swap and restarts it afterwards if it was running or scheduled.
 Ctrl+C cancels cleanly and restores the previous app.
 
+`upcron start` also performs a silent update check at most once per day and
+prints a one-line notice if a newer version exists; `upcron status` shows the
+same notice from the cached result. Use `upcron update --check` to force a
+fresh check at any time.
+
 Uninstall:
 
 ```sh
