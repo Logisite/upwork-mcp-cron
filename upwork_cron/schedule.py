@@ -48,23 +48,58 @@ def _cron_installed() -> bool:
     return any(marker in line for line in _read_crontab())
 
 
+def stale_entries() -> list[str]:
+    """Cron lines from an old install whose run.sh no longer exists.
+
+    A previous install (uv tool, pipx, another checkout) can leave a line
+    pointing at a deleted path: it fires every minute and silently does
+    nothing on a new machine.
+    """
+    marker = str(ROOT / "run.sh")
+    stale = []
+    for line in _read_crontab():
+        if line.lstrip().startswith("#") or "run.sh" not in line or marker in line:
+            continue
+        if any(part.endswith("run.sh") and not Path(part).exists()
+               for part in line.split()):
+            stale.append(line)
+    return stale
+
+
+def _write_crontab(lines: list[str]) -> bool:
+    try:
+        if lines:
+            proc = subprocess.run(
+                ["crontab", "-"], input="\n".join(lines) + "\n",
+                capture_output=True, text=True, timeout=10,
+            )
+        else:
+            proc = subprocess.run(
+                ["crontab", "-r"], capture_output=True, text=True, timeout=10
+            )
+        if proc.returncode == 0:
+            return True
+        log(f"crontab write failed: {proc.stderr.strip()}")
+    except Exception as e:
+        log(f"crontab write failed: {e}")
+    return False
+
+
 def _install_cron() -> bool:
     marker = str(ROOT / "run.sh")
     lines = _read_crontab()
+    stale = stale_entries()
+    if stale:
+        lines = [ln for ln in lines if ln not in stale]
+        log(f"removing {len(stale)} stale cron entr{'y' if len(stale) == 1 else 'ies'}")
     if any(marker in line for line in lines):
+        if stale:
+            _write_crontab(lines)
         return True
     lines.append(CRON_LINE)
-    try:
-        proc = subprocess.run(
-            ["crontab", "-"], input="\n".join(lines) + "\n",
-            capture_output=True, text=True, timeout=10,
-        )
-        if proc.returncode == 0:
-            log("crontab entry installed")
-            return True
-        log(f"crontab install failed: {proc.stderr.strip()}")
-    except Exception as e:
-        log(f"crontab install failed: {e}")
+    if _write_crontab(lines):
+        log("crontab entry installed")
+        return True
     return False
 
 
@@ -74,22 +109,9 @@ def _remove_cron() -> bool:
     kept = [ln for ln in lines if marker not in ln]
     if len(kept) == len(lines):
         return True
-    try:
-        if kept:
-            proc = subprocess.run(
-                ["crontab", "-"], input="\n".join(kept) + "\n",
-                capture_output=True, text=True, timeout=10,
-            )
-        else:
-            proc = subprocess.run(
-                ["crontab", "-r"], capture_output=True, text=True, timeout=10
-            )
-        if proc.returncode == 0:
-            log("crontab entry removed")
-            return True
-        log(f"crontab remove failed: {proc.stderr.strip()}")
-    except Exception as e:
-        log(f"crontab remove failed: {e}")
+    if _write_crontab(kept):
+        log("crontab entry removed")
+        return True
     return False
 
 

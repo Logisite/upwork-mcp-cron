@@ -93,6 +93,13 @@ def _ago(v):
         if n <= 0:
             return "never"
         d = int(time.time()) - n
+        if d < 0:
+            left = -d
+            if left < 60:
+                return f"in {left}s"
+            if left < 3600:
+                return f"in {left // 60}m"
+            return f"in {left // 3600}h"
         if d < 60:
             return f"{d}s ago"
         if d < 3600:
@@ -489,6 +496,13 @@ def cmd_doctor(a):
     print(f"  loop            {'running, pid ' + str(pid) if pid else 'stopped'}")
     sched = schedule.query()
     print(f"  schedule        {'installed' if sched.get('installed') else 'not installed'} ({schedule.describe()})")
+    try:
+        stale = schedule.stale_entries()
+    except Exception:
+        stale = []
+    if stale:
+        print(f"  stale cron      {len(stale)} dead entr{'y' if len(stale) == 1 else 'ies'} "
+              "(old install) - run `upcron start` to clean")
     if sys.platform == 'win32':
         if sched.get('status'):
             print(f"  task status     {sched.get('status')}")

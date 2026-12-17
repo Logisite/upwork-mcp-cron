@@ -1,8 +1,9 @@
 """Central paths and data directory for upwork-cron.
 
-On Windows the writable state lives in %LOCALAPPDATA%\\upwork-cron\\data so an
-installed copy does not write into site-packages. On other platforms the
-historical ./data directory next to the project root is kept.
+Installed copies keep writable state outside the package: %LOCALAPPDATA% on
+Windows, $XDG_DATA_HOME (~/.local/share) elsewhere. A source checkout keeps the
+historical ./data directory next to the project root. UPWORK_CRON_DATA always
+wins when set (the installers' shims set it).
 """
 
 from __future__ import annotations
@@ -21,7 +22,13 @@ def _default_data_dir() -> Path:
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         return Path(base) / "upwork-cron" / "data"
-    return ROOT / "data"
+    # A source checkout (git clone with its own .venv) keeps ./data. Anything
+    # else - pipx, `uv tool install`, pip --user - has ROOT inside site-packages,
+    # where writing would scatter state into the installed package.
+    if (ROOT / ".git").is_dir() or (ROOT / ".venv").is_dir():
+        return ROOT / "data"
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "upwork-cron" / "data"
 
 
 DATA = _default_data_dir()

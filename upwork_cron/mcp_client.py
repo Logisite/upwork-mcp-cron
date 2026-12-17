@@ -12,6 +12,7 @@ pre-built httpx2 client is passed in so we control headers and timeouts.
 import asyncio
 import contextlib
 import json
+import os
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
@@ -21,14 +22,33 @@ from mcp.client.streamable_http import streamable_http_client
 
 # Re-exported so `from .mcp_client import AuthError` keeps working. The
 # canonical definitions live in auth, next to the code that raises them.
+from . import __version__
 from .auth import AuthError, NetworkError  # noqa: F401
-from .paths import TOKEN_PATH
+from .paths import DATA, TOKEN_PATH
 
 MCP_URL = "https://mcp.upwork.com/mcp"
-ORG_UID = "2028571967613634984"
+
+# The org_uid is account-specific. It is read from UPWORK_CRON_ORG_UID or the
+# file <data>/org_uid; LEGACY_ORG_UID only keeps existing installs working.
+LEGACY_ORG_UID = "2028571967613634984"
+ORG_FILE = DATA / "org_uid"
+
+
+def org_uid() -> str:
+    env = (os.environ.get("UPWORK_CRON_ORG_UID") or "").strip()
+    if env:
+        return env
+    try:
+        stored = ORG_FILE.read_text(encoding="utf-8").strip()
+        if stored:
+            return stored
+    except OSError:
+        pass
+    return LEGACY_ORG_UID
+
 
 DEFAULT_HEADERS = {
-    "User-Agent": "upwork-cron/0.2.1 (python-mcp-sdk)",
+    "User-Agent": f"upwork-cron/{__version__} (python-mcp-sdk)",
     "Accept": "application/json, text/event-stream",
 }
 
@@ -120,7 +140,7 @@ class Session:
         global _request_count
         _request_count += 1
         result = await self._session.call_tool(
-            self.tool, {"action": action, "org_uid": ORG_UID, "params": params}
+            self.tool, {"action": action, "org_uid": org_uid(), "params": params}
         )
         for block in getattr(result, "content", []) or []:
             text = getattr(block, "text", None)
